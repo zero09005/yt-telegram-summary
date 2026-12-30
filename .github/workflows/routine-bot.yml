@@ -1,0 +1,50 @@
+name: Routine bot deploy
+on:
+  workflow_dispatch: {}     # 수동 실행 버튼
+permissions:
+  contents: read
+concurrency: routine-bot
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: routine-bot
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      BOT_TOKEN: ${{ secrets.ROUTINE_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
+      CHAT_ID: ${{ secrets.ROUTINE_CHAT_ID || secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check secrets
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID BOT_TOKEN CHAT_ID; do
+            [ -n "${!name}" ] || { echo "::error::$name 값이 없습니다. routine-bot/README.md를 확인하세요."; exit 1; }
+          done
+      - run: npm ci
+      - run: npm test
+      - name: Prepare database
+        run: |
+          find_id() { npx wrangler d1 list --json | jq -r '.[] | select(.name == "routine-bot") | .uuid'; }
+          id=$(find_id)
+          if [ -z "$id" ]; then
+            npx wrangler d1 create routine-bot
+            id=$(find_id)
+          fi
+          [ -n "$id" ] || { echo "::error::데이터베이스를 준비하지 못했습니다."; exit 1; }
+          sed -i "s/00000000-0000-0000-0000-000000000000/$id/" wrangler.toml
+          npx wrangler d1 migrations apply routine-bot --remote
+      - name: Deploy and connect Telegram
+        run: |
+          export WEBHOOK_SECRET=$(openssl rand -hex 32)
+          echo "::add-mask::$WEBHOOK_SECRET"
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/deploy.ndjson"
+          secrets="$RUNNER_TEMP/secrets.json"
+          jq -n '{BOT_TOKEN: env.BOT_TOKEN, CHAT_ID: env.CHAT_ID, WEBHOOK_SECRET: env.WEBHOOK_SECRET}' > "$secrets"
+          npx wrangler deploy --secrets-file "$secrets"
+          rm "$secrets"
+          node scripts/connect.js

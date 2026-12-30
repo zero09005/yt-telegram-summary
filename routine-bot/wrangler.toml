@@ -1,0 +1,15 @@
+name = "routine-bot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[triggers]
+crons = ["0 23 * * *", "0 12 * * *", "0 13 * * SUN"]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "routine-bot"
+database_id = "00000000-0000-0000-0000-000000000000" # 배포할 때 실제 값으로 바뀜
